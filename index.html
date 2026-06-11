@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quiz de Alavancas</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Quiz de Alavancas</h1>
+      <p>Jogo de perguntas com lobby, QR code e ranking em Firebase.</p>
+    </header>
+
+    <main>
+      <section id="screen-home" class="screen active">
+        <div class="card">
+          <div id="error-message" class="error-box hidden"></div>
+          <h2>Iniciar uma sala</h2>
+          <p>O primeiro jogador cria a sala e libera o lobby para os demais.</p>
+          <button id="create-room-btn" class="primary-button">Criar sala</button>
+          <button id="test-firebase-btn" class="secondary-button" style="margin-top:10px;">Testar conexão Firebase</button>
+          <p id="firebase-status" style="font-size:0.9rem; color:var(--text-muted); margin-top:10px;"></p>
+
+          <div id="room-details" class="room-details hidden">
+            <p>Sala criada: <strong id="room-code"></strong></p>
+            <div id="qrcode" class="qr-code"></div>
+            <div id="qrcode-note" style="margin-top: 10px; color: #f1c40f; text-align: center;"></div>
+            <div id="qrcode-url" style="margin-top: 6px; color: #ecf0f1; font-size: 0.95rem; text-align: center; word-break: break-all;"></div>
+            <div id="room-url" style="text-align:center; margin-top:10px; color:var(--text-muted); word-break:break-all;"></div>
+            <div id="network-host-section" class="hidden" style="margin-top:12px;">
+              <label for="network-host-input" style="font-size:0.9rem; display:block; margin-bottom:4px;">IP do computador na rede (se necessário):</label>
+              <input id="network-host-input" placeholder="192.168.0.100 ou 192.168.0.100:5500" style="width:100%; padding:10px; border-radius:8px; border:1px solid #333; margin-bottom:8px;" />
+              <button id="network-host-btn" class="secondary-button">Gerar QR do jogo</button>
+            </div>
+            <p id="qr-warning" style="font-size:0.9rem; color:var(--text-muted); margin-top:10px; line-height:1.6;"></p>
+            <button id="copy-code-btn" class="secondary-button">Copiar URL da Sala</button>
+            <button id="open-lobby-btn" class="secondary-button">Liberar Lobby</button>
+          </div>
+        </div>
+
+        <div class="card join-card">
+          <h2>Entrar em uma sala</h2>
+          <label for="join-room-code">Código da sala</label>
+          <input id="join-room-code" placeholder="AAAAAA" maxlength="6" />
+          <label for="join-player-name">Seu nome</label>
+          <input id="join-player-name" placeholder="Nome do jogador" />
+          <button id="join-room-btn" class="primary-button">Entrar</button>
+        </div>
+      </section>
+
+      <section id="screen-lobby" class="screen">
+        <div class="card">
+          <h2>Lobby</h2>
+          <p id="lobby-message">Aguardando o início da partida...</p>
+
+          <div class="lobby-info">
+            <div><strong>Sala:</strong> <span id="lobby-room-code"></span></div>
+            <div><strong>Você:</strong> <span id="lobby-player-name"></span></div>
+            <div><strong>Status:</strong> <span id="lobby-status"></span></div>
+          </div>
+
+          <div id="lobby-players" class="player-list"></div>
+
+          <button id="start-game-btn" class="primary-button hidden">Começar quiz</button>
+          <button id="start-quiz-btn" class="primary-button hidden">Iniciar meu quiz</button>
+          <button id="view-ranking-btn" class="secondary-button hidden">Ver ranking</button>
+        </div>
+      </section>
+
+      <section id="screen-quiz" class="screen">
+        <div class="card quiz-card">
+          <div class="quiz-header">
+            <div><strong>Pergunta <span id="question-number"></span> / <span id="total-questions"></span></strong></div>
+            <div><strong>Tempo:</strong> <span id="question-timer">20</span>s</div>
+          </div>
+          <h2 id="question-text"></h2>
+          <div id="answers" class="answers"></div>
+          <div class="quiz-footer">
+            <p>Pontuação atual: <span id="current-score">0</span></p>
+          </div>
+        </div>
+      </section>
+
+      <section id="screen-result" class="screen">
+        <div class="card">
+          <h2>Final do quiz</h2>
+          <p>Sua pontuação final: <strong id="final-score"></strong></p>
+          <button id="play-again-btn" class="primary-button">Voltar ao início</button>
+          <button id="see-ranking-btn" class="secondary-button">Ver ranking</button>
+        </div>
+      </section>
+
+      <section id="screen-ranking" class="screen">
+        <div class="card">
+          <h2>Ranking da sala</h2>
+          <div id="ranking-list" class="ranking-list"></div>
+          <button id="ranking-back-btn" class="primary-button">Voltar ao lobby</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="firebase-config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
