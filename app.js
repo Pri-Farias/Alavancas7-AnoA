@@ -1,3 +1,4 @@
+// ========== PERGUNTAS DO QUIZ ==========
 const questions = [
   { q: "Em uma alavanca interfixa, se o braço de força for menor que o braço de resistência, o que acontece com o esforço?", a: ["Diminui", "Aumenta", "Não muda", "Inverte"], correct: 1 },
   { q: "Qual a relação mecânica que define uma alavanca inter-resistente?", a: ["Apoio no meio", "Esforço no meio", "Carga no meio", "Eixo no meio"], correct: 2 },
@@ -31,588 +32,419 @@ const questions = [
   { q: "Para o equilíbrio, o torque à esquerda deve ser:", a: ["Igual ao da direita", "Maior", "Menor", "Diferente"], correct: 0 }
 ];
 
-const screens = {
-  home: document.getElementById("screen-home"),
-  lobby: document.getElementById("screen-lobby"),
-  quiz: document.getElementById("screen-quiz"),
-  result: document.getElementById("screen-result"),
-  ranking: document.getElementById("screen-ranking")
-};
+// ========== VARIÁVEIS GLOBAIS ==========
+const db = firebase.firestore();
+const URL_BASE = "https://pri-farias.github.io/Alavancas7-AnoA/";
+const TEMPO_PERGUNTA = 20; // segundos
 
-const createRoomButton = document.getElementById("create-room-btn");
-const openLobbyButton = document.getElementById("open-lobby-btn");
-const joinRoomButton = document.getElementById("join-room-btn");
-const startGameButton = document.getElementById("start-game-btn");
-const startQuizButton = document.getElementById("start-quiz-btn");
-const viewRankingButton = document.getElementById("view-ranking-btn");
-const playAgainButton = document.getElementById("play-again-btn");
-const seeRankingButton = document.getElementById("see-ranking-btn");
-const rankingBackButton = document.getElementById("ranking-back-btn");
-const roomDetails = document.getElementById("room-details");
-const roomCodeLabel = document.getElementById("room-code");
-const joinRoomCodeInput = document.getElementById("join-room-code");
-const joinPlayerNameInput = document.getElementById("join-player-name");
-const lobbyMessage = document.getElementById("lobby-message");
-const lobbyRoomCode = document.getElementById("lobby-room-code");
-const lobbyPlayerName = document.getElementById("lobby-player-name");
-const lobbyStatus = document.getElementById("lobby-status");
-const lobbyPlayers = document.getElementById("lobby-players");
-const questionNumber = document.getElementById("question-number");
-const totalQuestions = document.getElementById("total-questions");
-const questionText = document.getElementById("question-text");
-const answersContainer = document.getElementById("answers");
-const questionTimer = document.getElementById("question-timer");
-const currentScoreLabel = document.getElementById("current-score");
-const finalScoreLabel = document.getElementById("final-score");
-const rankingList = document.getElementById("ranking-list");
-
-let qrCode = null;
 let roomId = null;
 let playerId = null;
 let playerName = null;
 let isHost = false;
-let questionTimerId = null;
-let questionStartTimestamp = null;
-let activeQuestionIndex = 0;
-let currentScore = 0;
 let roomRef = null;
 let playersRef = null;
 let roomListener = null;
 let playersListener = null;
 
-const db = firebase.firestore();
+let activeQuestionIndex = 0;
+let currentScore = 0;
+let questionTimerId = null;
+let questionStartTimestamp = null;
+let gameStatus = "waiting"; // waiting, active, finished
 
-function showError(message) {
-  const errorBox = document.getElementById('error-message');
-  if (errorBox) {
-    errorBox.textContent = message;
-    errorBox.classList.remove('hidden');
-  }
-}
+// ========== INICIALIZAÇÃO ==========
+document.addEventListener("DOMContentLoaded", init);
 
-function clearError() {
-  const errorBox = document.getElementById('error-message');
-  if (errorBox) {
-    errorBox.classList.add('hidden');
-    errorBox.textContent = '';
-  }
-}
-
-function showScreen(key) {
-  Object.values(screens).forEach((screen) => screen.classList.remove("active"));
-  screens[key].classList.add("active");
-}
-
-function generateRoomCode() {
-  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-  return Array.from({ length: 6 }, () => letters[Math.floor(Math.random() * letters.length)]).join("");
-}
-
-function generatePlayerId() {
-  return `player_${Math.random().toString(36).substring(2, 10)}_${Date.now()}`;
-}
-
-function isValidIp(value) {
-  return /^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?$/.test(value);
-}
-
-function buildRoomUrl(host, port, code) {
-  const [hostPart, hostPort] = host.split(":");
-  const finalPort = hostPort || (port ? port.substring(1) : "");
-  const portPart = finalPort ? `:${finalPort}` : "";
-  return `${window.location.protocol}//${hostPart}${portPart}${window.location.pathname}?room=${code}`;
-}
-
-function getLocalIP(timeoutMs = 1500) {
-  return new Promise((resolve) => {
-    const ips = new Set();
-    const pc = new RTCPeerConnection({ iceServers: [] });
-    try {
-      pc.createDataChannel('');
-    } catch (e) {}
-    pc.onicecandidate = (e) => {
-      if (!e || !e.candidate) return;
-      const parts = e.candidate.candidate.split(' ');
-      const addr = parts[4];
-      const type = parts[7];
-      if (addr && type === 'host' && isValidIp(addr)) {
-        ips.add(addr);
-      }
-    };
-    pc.createOffer().then((offer) => pc.setLocalDescription(offer)).catch(() => {});
-
-    setTimeout(() => {
-      pc.close();
-      for (const ip of ips) {
-        if (/^(10|192|172)\./.test(ip)) return resolve(ip);
-      }
-      const anyIp = ips.values().next().value;
-      resolve(anyIp || null);
-    }, timeoutMs);
-  });
-}
-
-function renderQrCode(code) {
-  const qrContainer = document.getElementById("qrcode");
-  qrContainer.innerHTML = "";
-  const roomUrlEl = document.getElementById("room-url");
-  const qrcodeUrl = document.getElementById("qrcode-url");
-  const qrcodeNote = document.getElementById("qrcode-note");
-  const qrWarning = document.getElementById("qr-warning");
-  const host = window.location.hostname;
-  const port = window.location.port ? `:${window.location.port}` : '';
-  const networkHostSection = document.getElementById("network-host-section");
-  const networkHostInput = document.getElementById("network-host-input");
-  const networkHostBtn = document.getElementById("network-host-btn");
-
-  function generateQR(url) {
-    qrContainer.innerHTML = "";
-    qrCode = new QRCode(qrContainer, {
-      text: url,
-      width: 128,
-      height: 128,
-      colorDark: "#000000",
-      colorLight: "#ffffff",
-      correctLevel: QRCode.CorrectLevel.H
-    });
-    if (roomUrlEl) roomUrlEl.textContent = url;
-    if (qrcodeUrl) qrcodeUrl.innerHTML = `Link do jogo: <span style="word-break: break-all;">${url}</span>`;
-    if (qrcodeNote) qrcodeNote.innerText = 'Escaneie o QR code com outro aparelho para abrir este jogo.';
+function init() {
+  // Verificar se vem de uma URL com código de sala
+  const params = new URLSearchParams(window.location.search);
+  const roomParam = params.get("room");
+  
+  if (roomParam) {
+    document.getElementById("join-room-code").value = roomParam.toUpperCase();
   }
 
-  function showWarning(message) {
-    if (qrWarning) qrWarning.innerHTML = message;
-  }
+  // Event listeners
+  document.getElementById("create-room-btn").addEventListener("click", createRoom);
+  document.getElementById("open-lobby-btn").addEventListener("click", openLobby);
+  document.getElementById("join-room-btn").addEventListener("click", joinRoom);
+  document.getElementById("start-game-btn").addEventListener("click", startGame);
+  document.getElementById("start-quiz-btn").addEventListener("click", startQuiz);
+  document.getElementById("play-again-btn").addEventListener("click", () => window.location.reload());
+  document.getElementById("see-ranking-btn").addEventListener("click", showRanking);
+  document.getElementById("ranking-back-btn").addEventListener("click", () => showScreen("lobby"));
+  document.getElementById("view-ranking-btn").addEventListener("click", showRanking);
+  document.getElementById("test-firebase-btn").addEventListener("click", testFirebase);
+  document.getElementById("copy-code-btn").addEventListener("click", copyRoomUrl);
+  document.getElementById("network-host-btn").addEventListener("click", updateQRCode);
 
-  function updateManualHostSection(visible) {
-    if (networkHostSection) {
-      networkHostSection.classList.toggle("hidden", !visible);
-    }
-  }
-
-  function setupManualHostButton() {
-    if (!networkHostBtn || !networkHostInput) return;
-    networkHostBtn.onclick = () => {
-      const manualHost = networkHostInput.value.trim();
-      if (!isValidIp(manualHost)) return alert("Digite um IP válido, por exemplo 192.168.0.100 ou 192.168.0.100:5500.");
-      const manualUrl = buildRoomUrl(manualHost, port, code);
-      generateQR(manualUrl);
-      showWarning(`✅ QR atualizado com o IP manual: <code>${manualUrl}</code><br>Escaneie com o celular na mesma rede para abrir o jogo.`);
-    };
-  }
-
-  updateManualHostSection(false);
-  setupManualHostButton();
-
-  if (host === '127.0.0.1' || host === 'localhost') {
-    showWarning('⏳ Detectando IP local para gerar QR acessível na rede...');
-    getLocalIP(2000).then((localIp) => {
-      if (localIp && isValidIp(localIp)) {
-        const ipUrl = buildRoomUrl(localIp, port, code);
-        generateQR(ipUrl);
-        showWarning(`✅ QR gerado com IP local: <code>${ipUrl}</code><br>Se o celular estiver na mesma rede, abra este endereço.`);
-      } else {
-        const fallbackUrl = buildRoomUrl(host, port, code);
-        generateQR(fallbackUrl);
-        showWarning(`⚠️ Não foi possível detectar automaticamente um IP de rede. Insira o IP do computador abaixo e clique em usar.`);
-        updateManualHostSection(true);
-      }
-    }).catch(() => {
-      const fallbackUrl = buildRoomUrl(host, port, code);
-      generateQR(fallbackUrl);
-      showWarning(`⚠️ Erro ao detectar IP local. Insira o IP do computador abaixo e clique em usar.`);
-      updateManualHostSection(true);
-    });
-  } else {
-    const roomUrl = buildRoomUrl(host, port, code);
-    generateQR(roomUrl);
-    if (qrWarning) showWarning('✅ QR gerado com sucesso. Outros jogadores podem escanear este QR para abrir o jogo com a sala já selecionada.');
-  }
-
-  const copyBtn = document.getElementById("copy-code-btn");
-  if (copyBtn) {
-    copyBtn.onclick = () => {
-      const url = roomUrlEl ? roomUrlEl.textContent : '';
-      navigator.clipboard?.writeText(url).then(
-        () => { copyBtn.textContent = "✅ URL copiada!"; setTimeout(() => { copyBtn.textContent = "Copiar URL da Sala"; }, 2000); },
-        () => alert("Falha ao copiar URL")
-      );
-    };
-  }
+  // Gerar QR code da página inicial
+  generateInitialQRCode();
 }
 
-function resetCurrentPlayer() {
-  playerId = localStorage.getItem("playerId") || null;
-  playerName = localStorage.getItem("playerName") || "";
+// ========== TELAS ==========
+function showScreen(name) {
+  document.querySelectorAll(".screen").forEach(el => el.classList.remove("active"));
+  const screen = document.getElementById("screen-" + name);
+  if (screen) screen.classList.add("active");
 }
 
+// ========== CRIAR SALA (HOST) ==========
 function createRoom() {
-  clearError();
-  try {
-    firebase.app();
-  } catch (e) {
-    showError('Firebase não inicializado. Verifique `firebase-config.js` com as credenciais corretas. Recarregue a página após atualizar.');
-    console.error('Firebase init error', e);
-    return;
-  }
-  if (!db) {
-    showError('Firestore não está disponível. Certifique-se de que está habilitado no console Firebase.');
-    return;
-  }
-
+  // Gerar código da sala
   roomId = generateRoomCode();
   playerId = generatePlayerId();
   playerName = "Anfitrião";
   isHost = true;
-  localStorage.setItem("playerId", playerId);
-  localStorage.setItem("playerName", playerName);
-  localStorage.setItem("roomId", roomId);
-
+  
+  // Referências Firestore
   roomRef = db.collection("rooms").doc(roomId);
   playersRef = roomRef.collection("players");
 
+  // Criar sala
   roomRef.set({
-    hostId: playerId,
     status: "locked",
-    createdAt: Date.now(),
-    roomCode: roomId
-  })
-    .then(() => {
-      clearError();
-      renderQrCode(roomId);
-      roomCodeLabel.textContent = roomId;
-      roomDetails.classList.remove("hidden");
-      joinRoomCodeInput.value = roomId;
-      showScreen("home");
-      // Registra o anfitrião sem mudar de tela ainda
-      playersRef = roomRef.collection("players");
-      playersRef.doc(playerId).set({
-        name: playerName,
-        score: 0,
-        joinedAt: Date.now(),
-        finished: false
-      }).catch((error) => console.warn("Erro ao registrar anfitrião", error));
-    })
-    .catch((error) => {
-      console.error('Erro ao criar sala', error);
-      const errorMsg = error?.code === 'permission-denied'
-        ? 'Permissão negada (permission-denied). Ajuste as regras do Firestore: match /{document=**} { allow read, write: if true; }'
-        : "Erro ao criar sala: " + (error && error.message ? error.message : error);
-      showError(errorMsg);
-    });
-}
-
-function testFirebaseConnection() {
-  clearError();
-  const statusEl = document.getElementById('firebase-status');
-  try {
-    firebase.app();
-  } catch (e) {
-    showError('Firebase não inicializado. Verifique `firebase-config.js` com as credenciais corretas.');
-    if (statusEl) statusEl.textContent = '❌ Firebase não está pronto';
-    return;
-  }
-  if (!db) {
-    showError('Firestore não está disponível. Certifique-se de que o Firestore Database está habilitado no console Firebase.');
-    if (statusEl) statusEl.textContent = '❌ Firestore indisponível';
-    return;
-  }
-
-  if (statusEl) statusEl.textContent = '⏳ Testando conexão com Firestore...';
-  const pingRef = db.collection('__ping__').doc('test_connection');
-  pingRef.set({ ts: Date.now() }).then(() => {
-    pingRef.delete().catch(() => {});
-    clearError();
-    if (statusEl) statusEl.textContent = '✅ Firestore conectado e pronto';
-  }).catch((err) => {
-    console.error('Ping Firestore falhou', err);
-    const errorMsg = err && err.code === 'permission-denied'
-      ? 'Acesso negado (permission-denied). Verifique as regras do Firestore no console Firebase. Temporariamente permita escrita: match /{document=**} { allow read, write: if true; }'
-      : 'Falha ao conectar no Firestore: ' + (err && err.message ? err.message : err);
-    showError(errorMsg);
-    if (statusEl) statusEl.textContent = '❌ Firestore erro: ' + (err?.code || 'desconhecido');
-  });
-}
-
-function joinRoom(code, name, fromHost = false) {
-  roomId = code.toUpperCase().trim();
-  playerName = name.trim() || `Jogador`;
-  playerId = localStorage.getItem("playerId") || generatePlayerId();
-  localStorage.setItem("playerId", playerId);
-  localStorage.setItem("playerName", playerName);
-  localStorage.setItem("roomId", roomId);
-
-  roomRef = db.collection("rooms").doc(roomId);
-  playersRef = roomRef.collection("players");
-
-  roomRef.get().then((doc) => {
-    if (!doc.exists) {
-      return alert("Sala não encontrada. Verifique o código.");
-    }
-
-    const data = doc.data();
-    isHost = data.hostId === playerId;
-
+    hostId: playerId,
+    createdAt: new Date(),
+    gameStatus: "waiting"
+  }).then(() => {
+    // Registrar anfitrião
     playersRef.doc(playerId).set({
       name: playerName,
       score: 0,
-      joinedAt: Date.now(),
-      finished: false
+      joinedAt: new Date(),
+      isAnswered: false
     }).then(() => {
-      subscribeRoom();
+      updateRoomUI();
+      subscribeToRoom();
       subscribePlayers();
-      updateLobbyScreen();
-      showScreen("lobby");
-      if (fromHost) {
-        roomCodeLabel.textContent = roomId;
-      }
+      showScreen("home");
     });
-  }).catch((error) => alert("Erro ao entrar na sala: " + error.message));
+  });
 }
 
-function subscribeRoom() {
-  if (roomListener) {
-    roomListener();
+// ========== ENTRAR EM SALA (JOGADOR) ==========
+function joinRoom() {
+  roomId = document.getElementById("join-room-code").value.toUpperCase();
+  playerName = document.getElementById("join-player-name").value.trim();
+
+  if (!roomId || !playerName) {
+    alert("Preencha o código da sala e seu nome!");
+    return;
   }
-  roomListener = roomRef.onSnapshot((snapshot) => {
-    const data = snapshot.data();
-    if (!data) return;
-    lobbyRoomCode.textContent = roomId;
-    lobbyPlayerName.textContent = playerName;
-    lobbyStatus.textContent = data.status === "locked" ? "Sala fechada" : data.status === "waiting" ? "Aguardando jogadores" : "Quiz liberado";
-    if (data.status === "started") {
-      lobbyMessage.textContent = "O quiz foi liberado. Clique em iniciar meu quiz.";
-      startQuizButton.classList.remove("hidden");
-      viewRankingButton.classList.remove("hidden");
-    } else if (data.status === "waiting") {
-      lobbyMessage.textContent = isHost ? "Click em começar quiz quando estiver pronto." : "Aguardando o anfitrião liberar o quiz.";
-      startQuizButton.classList.add("hidden");
-      viewRankingButton.classList.remove("hidden");
-    } else {
-      lobbyMessage.textContent = isHost ? "Sala criada. Liberte o lobby para permitir entrada." : "Aguardando o anfitrião liberar a sala.";
-      startQuizButton.classList.add("hidden");
-      viewRankingButton.classList.add("hidden");
+
+  playerId = generatePlayerId();
+  roomRef = db.collection("rooms").doc(roomId);
+  playersRef = roomRef.collection("players");
+
+  // Verificar se sala existe
+  roomRef.get().then(doc => {
+    if (!doc.exists) {
+      alert("Sala não encontrada!");
+      return;
     }
 
-    startGameButton.classList.toggle("hidden", !isHost || data.status === "started");
-  });
-}
-
-function subscribePlayers() {
-  if (playersListener) {
-    playersListener();
-  }
-  playersListener = playersRef.orderBy("joinedAt").onSnapshot((snapshot) => {
-    lobbyPlayers.innerHTML = "";
-    snapshot.forEach((doc) => {
-      const player = doc.data();
-      const item = document.createElement("div");
-      item.className = "player-item";
-      item.innerHTML = `<span>${player.name}</span><span>${player.score || 0} pts</span>`;
-      lobbyPlayers.appendChild(item);
+    // Registrar jogador
+    playersRef.doc(playerId).set({
+      name: playerName,
+      score: 0,
+      joinedAt: new Date(),
+      isAnswered: false
+    }).then(() => {
+      isHost = false;
+      subscribeToRoom();
+      subscribePlayers();
+      showScreen("lobby");
     });
   });
 }
 
-function updateLobbyScreen() {
-  lobbyRoomCode.textContent = roomId;
-  lobbyPlayerName.textContent = playerName;
-  lobbyStatus.textContent = "Sala carregada";
-}
-
+// ========== LIBERAR LOBBY ==========
 function openLobby() {
-  // Ao liberar o lobby, entra na sala e muda para tela de lobby
+  if (!isHost) {
+    alert("Apenas o anfitrião pode liberar o lobby!");
+    return;
+  }
+
   roomRef.update({ status: "waiting" }).then(() => {
-    subscribeRoom();
-    subscribePlayers();
-    updateLobbyScreen();
-    showScreen("lobby");
-  }).catch((error) => alert("Erro ao liberar lobby: " + error.message));
+    updateLobbyUI();
+  });
 }
 
+// ========== INICIAR JOGO ==========
 function startGame() {
-  roomRef.update({ status: "started", startedAt: Date.now() }).catch((error) => alert("Erro ao iniciar o quiz: " + error.message));
+  if (!isHost) {
+    alert("Apenas o anfitrião pode iniciar o jogo!");
+    return;
+  }
+
+  roomRef.update({ gameStatus: "active" }).then(() => {
+    startQuiz();
+  });
 }
 
+// ========== INICIAR QUIZ (JOGADOR) ==========
 function startQuiz() {
-  activeQuestionIndex = 0;
-  currentScore = 0;
-  renderQuestion();
-  showScreen("quiz");
+  if (gameStatus === "active") {
+    activeQuestionIndex = 0;
+    currentScore = 0;
+    showScreen("quiz");
+    renderQuestion();
+  }
 }
 
+// ========== RENDERIZAR PERGUNTA ==========
 function renderQuestion() {
-  clearInterval(questionTimerId);
-  const question = questions[activeQuestionIndex];
-  if (!question) {
+  if (activeQuestionIndex >= questions.length) {
     finishQuiz();
     return;
   }
 
-  questionNumber.textContent = activeQuestionIndex + 1;
-  totalQuestions.textContent = questions.length;
-  questionText.textContent = question.q;
-  currentScoreLabel.textContent = currentScore;
-  questionTimer.textContent = "20";
-  answersContainer.innerHTML = "";
+  clearInterval(questionTimerId);
+  const question = questions[activeQuestionIndex];
 
-  question.a.forEach((answerText, index) => {
-    const button = document.createElement("button");
-    button.className = "answer-button";
-    button.textContent = answerText;
-    button.addEventListener("click", () => selectAnswer(index));
-    answersContainer.appendChild(button);
+  // Atualizar UI
+  document.getElementById("question-number").textContent = activeQuestionIndex + 1;
+  document.getElementById("total-questions").textContent = questions.length;
+  document.getElementById("question-text").textContent = question.q;
+  document.getElementById("question-timer").textContent = TEMPO_PERGUNTA;
+  document.getElementById("current-score").textContent = currentScore;
+
+  // Renderizar opções
+  const ansContainer = document.getElementById("answers");
+  ansContainer.innerHTML = "";
+  
+  question.a.forEach((text, index) => {
+    const btn = document.createElement("button");
+    btn.className = "answer-button";
+    btn.textContent = text;
+    btn.onclick = () => selectAnswer(index);
+    ansContainer.appendChild(btn);
   });
 
+  // Iniciar timer
   questionStartTimestamp = Date.now();
   questionTimerId = setInterval(updateTimer, 250);
 }
 
+// ========== ATUALIZAR TIMER ==========
 function updateTimer() {
   const elapsed = Math.floor((Date.now() - questionStartTimestamp) / 1000);
-  const remaining = Math.max(0, 20 - elapsed);
-  questionTimer.textContent = remaining;
+  const remaining = Math.max(0, TEMPO_PERGUNTA - elapsed);
+  
+  document.getElementById("question-timer").textContent = remaining;
+
   if (remaining <= 0) {
     clearInterval(questionTimerId);
     handleAnswer(null);
   }
 }
 
-function selectAnswer(answerIndex) {
+// ========== SELECIONAR RESPOSTA ==========
+function selectAnswer(index) {
   clearInterval(questionTimerId);
-  handleAnswer(answerIndex);
+  handleAnswer(index);
 }
 
-function calculatePoints(elapsedSeconds, correct) {
-  if (!correct) return 0;
-  if (elapsedSeconds <= 8) return 900;
-  if (elapsedSeconds <= 14) return 600;
-  if (elapsedSeconds <= 18) return 400;
-  return 200;
-}
-
+// ========== PROCESSAR RESPOSTA ==========
 function handleAnswer(answerIndex) {
   const question = questions[activeQuestionIndex];
-  const elapsed = Math.min(20, Math.floor((Date.now() - questionStartTimestamp) / 1000));
-  const correct = answerIndex === question.correct;
-  const points = calculatePoints(elapsed, correct);
-  currentScore += points;
-  updatePlayerScore(currentScore);
+  const elapsed = Math.floor((Date.now() - questionStartTimestamp) / 1000);
+  const isCorrect = answerIndex === question.correct;
 
-  const buttons = Array.from(answersContainer.children);
-  buttons.forEach((button, index) => {
-    if (index === question.correct) {
-      button.classList.add("correct");
-    } else if (index === answerIndex) {
-      button.classList.add("wrong");
-    }
-    button.disabled = true;
+  // Calcular pontos baseado no tempo
+  let points = 0;
+  if (isCorrect) {
+    if (elapsed <= 8) points = 900;
+    else if (elapsed <= 14) points = 600;
+    else if (elapsed <= 18) points = 400;
+    else points = 200;
+  }
+
+  currentScore += points;
+
+  // Mostrar resposta correta
+  const buttons = document.querySelectorAll(".answer-button");
+  buttons.forEach((btn, i) => {
+    btn.disabled = true;
+    if (i === question.correct) btn.classList.add("correct");
+    if (i === answerIndex && !isCorrect) btn.classList.add("wrong");
   });
 
-  currentScoreLabel.textContent = currentScore;
+  // Passar para próxima pergunta
   setTimeout(() => {
-    activeQuestionIndex += 1;
+    activeQuestionIndex++;
     renderQuestion();
-  }, 900);
+  }, 1500);
 }
 
-function updatePlayerScore(score) {
-  playersRef.doc(playerId).update({ score }).catch((error) => console.warn("Falha ao atualizar score", error));
-}
-
+// ========== FINALIZAR QUIZ ==========
 function finishQuiz() {
-  playersRef.doc(playerId).update({ score: currentScore, finished: true, finishedAt: Date.now() }).catch((error) => console.warn("Erro finalizando quiz", error));
-  finalScoreLabel.textContent = `${currentScore} pontos`;
-  showScreen("result");
+  clearInterval(questionTimerId);
+  
+  // Atualizar pontuação do jogador no Firestore
+  playersRef.doc(playerId).update({
+    score: currentScore,
+    finishedAt: new Date()
+  }).then(() => {
+    document.getElementById("final-score").textContent = currentScore;
+    showScreen("result");
+  });
 }
 
+// ========== VER RANKING ==========
 function showRanking() {
+  const rankingList = document.getElementById("ranking-list");
   rankingList.innerHTML = "";
-  playersRef.orderBy("score", "desc").get().then((snapshot) => {
+
+  playersRef.orderBy("score", "desc").get().then(snapshot => {
     let position = 1;
-    snapshot.forEach((doc) => {
+    snapshot.forEach(doc => {
       const player = doc.data();
-      const item = document.createElement("div");
-      item.className = "rank-item";
-      item.innerHTML = `<span>#${position} ${player.name}</span><span>${player.score || 0} pts</span>`;
-      rankingList.appendChild(item);
-      position += 1;
+      const div = document.createElement("div");
+      div.className = "rank-item";
+      div.innerHTML = `<span>#${position} ${player.name}</span><span>${player.score} pts</span>`;
+      rankingList.appendChild(div);
+      position++;
     });
     showScreen("ranking");
   });
 }
 
-function resetState() {
-  clearInterval(questionTimerId);
+// ========== SINCRONIZAÇÃO FIREBASE ==========
+function subscribeToRoom() {
   if (roomListener) roomListener();
-  if (playersListener) playersListener();
-  roomListener = null;
-  playersListener = null;
-  roomId = null;
-  playerId = null;
-  playerName = null;
-  isHost = false;
-  questionStartTimestamp = null;
-  currentScore = 0;
-  activeQuestionIndex = 0;
-  roomRef = null;
-  playersRef = null;
+  
+  roomListener = roomRef.onSnapshot(snap => {
+    const data = snap.data();
+    if (data) {
+      gameStatus = data.gameStatus || "waiting";
+      
+      if (gameStatus === "active" && !isHost) {
+        // Jogador recebe sinal para começar
+        startQuiz();
+      }
+      
+      updateLobbyUI();
+    }
+  });
 }
 
-function init() {
-  resetCurrentPlayer();
+function subscribePlayers() {
+  if (playersListener) playersListener();
+  
+  playersListener = playersRef.orderBy("joinedAt").onSnapshot(snapshot => {
+    const playerList = document.getElementById("lobby-players");
+    playerList.innerHTML = "";
 
-  const params = new URLSearchParams(window.location.search);
-  const roomParam = params.get("room");
-  if (roomParam) {
-    joinRoomCodeInput.value = roomParam.toUpperCase();
+    snapshot.forEach(doc => {
+      const player = doc.data();
+      const div = document.createElement("div");
+      div.className = "player-item";
+      div.innerHTML = `<span>${player.name}</span><span>${player.score} pts</span>`;
+      playerList.appendChild(div);
+    });
+  });
+}
+
+// ========== ATUALIZAR UI ==========
+function updateRoomUI() {
+  document.getElementById("room-code").textContent = roomId;
+  document.getElementById("room-details").classList.remove("hidden");
+  document.getElementById("open-lobby-btn").classList.remove("hidden");
+  
+  // Gerar QR Code
+  const qrDiv = document.getElementById("qrcode");
+  qrDiv.innerHTML = "";
+  new QRCode(qrDiv, {
+    text: `${URL_BASE}?room=${roomId}`,
+    width: 128,
+    height: 128,
+    colorDark: "#000000",
+    colorLight: "#ffffff"
+  });
+
+  // Atualizar links
+  document.getElementById("qrcode-url").innerHTML = `Link do jogo: <span style="word-break: break-all;">${URL_BASE}?room=${roomId}</span>`;
+  document.getElementById("qrcode-note").textContent = "Escaneie o QR code com outro aparelho para abrir este jogo.";
+}
+
+function updateLobbyUI() {
+  document.getElementById("lobby-room-code").textContent = roomId;
+  document.getElementById("lobby-player-name").textContent = playerName;
+  
+  if (isHost) {
+    document.getElementById("lobby-status").textContent = "Você é o anfitrião";
+    document.getElementById("start-game-btn").classList.remove("hidden");
+  } else {
+    document.getElementById("lobby-status").textContent = "Aguardando início...";
+    document.getElementById("start-game-btn").classList.add("hidden");
   }
 
-  createRoomButton.addEventListener("click", createRoom);
-  const testBtn = document.getElementById('test-firebase-btn');
-  if (testBtn) testBtn.addEventListener('click', testFirebaseConnection);
-  openLobbyButton.addEventListener("click", openLobby);
-  joinRoomButton.addEventListener("click", () => {
-    const code = joinRoomCodeInput.value.trim().toUpperCase();
-    const name = joinPlayerNameInput.value.trim();
-    if (!code) return alert("Digite o código da sala.");
-    if (!name) return alert("Digite seu nome.");
-    joinRoom(code, name);
-  });
-  startGameButton.addEventListener("click", startGame);
-  startQuizButton.addEventListener("click", startQuiz);
-  viewRankingButton.addEventListener("click", showRanking);
-  seeRankingButton.addEventListener("click", showRanking);
-  playAgainButton.addEventListener("click", () => window.location.reload());
-  rankingBackButton.addEventListener("click", () => showScreen("lobby"));
+  document.getElementById("start-quiz-btn").classList.add("hidden");
+  document.getElementById("view-ranking-btn").classList.remove("hidden");
+}
 
-  // Gerar QR code inicial com a URL da página
-  const qrcodeDiv = document.getElementById("qrcode");
-  const qrcodeNote = document.getElementById("qrcode-note");
-  const qrcodeUrl = document.getElementById("qrcode-url");
-  
-  if (qrcodeDiv && !roomParam) {
-    qrCode = new QRCode(qrcodeDiv, {
-      text: window.location.href,
+// ========== FUNÇÕES UTILITÁRIAS ==========
+function generateRoomCode() {
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  return Array.from({ length: 6 }, () => letters[Math.floor(Math.random() * letters.length)]).join("");
+}
+
+function generatePlayerId() {
+  return `player_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+}
+
+function generateInitialQRCode() {
+  const qrDiv = document.getElementById("qrcode");
+  if (qrDiv && qrDiv.children.length === 0) {
+    new QRCode(qrDiv, {
+      text: URL_BASE,
       width: 128,
       height: 128,
       colorDark: "#000000",
-      colorLight: "#ffffff",
-      correctLevel: QRCode.CorrectLevel.H
+      colorLight: "#ffffff"
     });
-  }
-
-  if (qrcodeNote) {
-    qrcodeNote.innerText = 'Escaneie o QR code com outro aparelho para abrir este jogo.';
-  }
-
-  if (qrcodeUrl) {
-    qrcodeUrl.innerHTML = `Link do jogo: <span style="word-break: break-all;">${window.location.href}</span>`;
-  }
-
-  if (roomParam && playerName) {
-    joinRoom(roomParam, playerName);
   }
 }
 
-window.addEventListener("DOMContentLoaded", init);
+function updateQRCode() {
+  const host = document.getElementById("network-host-input").value.trim();
+  if (!host) {
+    alert("Digite o IP ou domínio!");
+    return;
+  }
+
+  const url = `${window.location.protocol}//${host}${window.location.pathname}?room=${roomId}`;
+  const qrDiv = document.getElementById("qrcode");
+  qrDiv.innerHTML = "";
+  new QRCode(qrDiv, {
+    text: url,
+    width: 128,
+    height: 128
+  });
+
+  document.getElementById("qrcode-url").innerHTML = `Link atualizado: <span style="word-break: break-all;">${url}</span>`;
+}
+
+function copyRoomUrl() {
+  const url = `${URL_BASE}?room=${roomId}`;
+  navigator.clipboard.writeText(url).then(() => {
+    const btn = document.getElementById("copy-code-btn");
+    btn.textContent = "✅ Copiado!";
+    setTimeout(() => { btn.textContent = "Copiar URL da Sala"; }, 2000);
+  });
+}
+
+function testFirebase() {
+  const statusEl = document.getElementById("firebase-status");
+  statusEl.textContent = "⏳ Testando conexão...";
+
+  const testRef = db.collection("__test__").doc("connection");
+  testRef.set({ timestamp: new Date() }).then(() => {
+    testRef.delete();
+    statusEl.textContent = "✅ Firebase conectado!";
+  }).catch(err => {
+    statusEl.textContent = "❌ Erro: " + err.message;
+  });
+}
